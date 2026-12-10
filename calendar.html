@@ -124,7 +124,7 @@ body {
     <button class="nav-btn" id="calNext">›</button>
     <div class="toggle-group">
       <button class="toggle-btn active" data-view="month">月</button>
-      <button class="toggle-btn" data-view="day">日</button>
+      <button class="toggle-btn" data-view="day" style="display:none;">日</button>
     </div>
   </div>
 </div>
@@ -350,21 +350,7 @@ function render() {
   else html = renderDay(evts);
   document.getElementById('calView').innerHTML = html;
 
-  // 月 view：點日期跳到日 view
-  document.querySelectorAll('.cal-day[data-d]').forEach(cell => {
-    function goToDay(e) {
-      e.preventDefault();
-      state.year = parseInt(cell.dataset.y);
-      state.month = parseInt(cell.dataset.m);
-      state.day = parseInt(cell.dataset.d);
-      state.view = 'day';
-      document.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
-      document.querySelector('.toggle-btn[data-view="day"]').classList.add('active');
-      render();
-    }
-    cell.addEventListener('click', goToDay);
-    cell.addEventListener('touchend', goToDay);
-  });
+  // 月 view：點日期跳到日 view（已停用）
 }
 
 // ── Fetch ──
