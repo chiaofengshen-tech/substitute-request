@@ -840,7 +840,7 @@
 const GAS_URL_KEY = 'gasWebAppUrl';
 const PENDING_KEY = 'pendingInquiries';
 const LIST_COLS = ['狀態','結算月份','單位','代課類型','代課教師','日期','星期','節次或日代','班級','科目','授課教師','代課節數','代課時數','代課日數','導師日數','假別','摘要','備註','建立時間','更新時間'];
-const LEAVE_OPTIONS = ['','公假','事假','病假','身心調適假'];
+const LEAVE_OPTIONS = ['','公假','事假','病假','喪假','身心調適假'];
 const ASSIGNMENT_TEACHERS = [
   '王怡雯','王美珍','王書漢','王嘉禧','王翠津','王麗君','江敏滋','江筱帆','余璨同','吳佩儒',
   '吳宜儒','吳欣蕙','吳炎鈴','吳翠屏','吳曜崴','李孟潔','沈喬楓','卓韋瑩','卓筱晴','周百瑩',
@@ -862,6 +862,73 @@ const HOMEROOM_TEACHERS = {
 /* ── settings ── */
 let gasUrl = localStorage.getItem(GAS_URL_KEY) || '';
 let teacherData = []; // [{代課教師, 顯示名稱, ...}]
+
+let schedulePlacements = null;
+async function loadSchedule() {
+  if (!gasUrl || schedulePlacements) return;
+  try {
+    const res = await fetch(gasUrl + '?action=schedule', { redirect: 'follow' });
+    const json = await res.json();
+    schedulePlacements = json.placements || [];
+  } catch(e) {}
+}
+loadSchedule();
+
+function autoFillFromSchedule(block) {
+  if (!schedulePlacements || !schedulePlacements.length) {
+    console.log('[autoFill] 課表未載入');
+    return;
+  }
+  const dow = block.querySelector('.f-weekday')?.value?.trim();
+  if (!dow) { console.log('[autoFill] 星期未設定'); return; }
+
+  const teacherInput = block.querySelector('.f-teacher');
+  const periodInput = block.querySelector('.f-period');
+  const classInput = block.querySelector('.f-class');
+  const subjectInput = block.querySelector('.f-subject');
+
+  const teacherVal = (teacherInput?.value || '').trim().replace(/老師$/, '');
+  if (!teacherVal) return;
+  console.log('[autoFill] 找', teacherVal, '星期', dow, '課表共', schedulePlacements.length, '筆');
+  const allDows = [...new Set(schedulePlacements.map(p=>p['星期']))];
+  const allNames = [...new Set(schedulePlacements.map(p=>p['教師']))];
+  console.log('[autoFill] 課表星期:', allDows, '教師:', allNames.slice(0,10));
+
+  // 找該老師該星期的所有課（支援部分比對，例如課表存「衍儒」但輸入「陳衍儒」）
+  const byTeacher = schedulePlacements.filter(p => {
+    if (p['星期'] !== dow || !p['教師']) return false;
+    const pName = p['教師'].trim().replace(/老師$/, '');
+    return pName === teacherVal || teacherVal.includes(pName) || pName.includes(teacherVal);
+  });
+  console.log('[autoFill] 符合', byTeacher.length, '筆');
+  if (!byTeacher.length) return;
+
+  // 若節次欄已有內容，只用對應節次篩選；否則用全部
+  const periodRaw = (periodInput?.value || '').trim();
+  let matches = byTeacher;
+  if (periodRaw) {
+    const periodNums = [...(periodRaw.matchAll(/\d/g))].map(m => parseInt(m[0]));
+    if (periodNums.length) matches = byTeacher.filter(p => periodNums.includes(p['節次']));
+  }
+  if (!matches.length) matches = byTeacher;
+
+  // 自動填節次（若空白）
+  if (periodInput && !periodInput.value) {
+    const periods = [...new Set(matches.map(p => p['節次']).filter(Boolean))].sort((a,b)=>a-b);
+    if (periods.length) {
+      periodInput.value = periods.join('');
+      // 更新節數
+      const periodCountInput = block.querySelector('.f-period-count');
+      if (periodCountInput) periodCountInput.value = estimatePeriodCount(periodInput.value);
+    }
+  }
+
+  // 自動填班級、科目
+  const classes = [...new Set(matches.map(p => p['班級']).filter(Boolean))];
+  const subjects = [...new Set(matches.map(p => p['科目']).filter(Boolean))];
+  if (classInput && !classInput.value) { classInput.value = classes.join('、'); updateHomeroomTeacher(block); }
+  if (subjectInput && !subjectInput.value) subjectInput.value = subjects.join('、');
+}
 
 async function loadTeachers() {
   if (!gasUrl) return;
@@ -1011,6 +1078,12 @@ function addItem() {
       <span class="item-title">代課項目</span>
       <button type="button" class="remove-btn" title="刪除這筆">×</button>
     </div>
+
+    <div class="non-kinder" style="margin-bottom:8px;">
+      <label class="field-label">授課教師</label>
+      <input type="text" class="f-teacher" placeholder="輸入1個字搜尋…" autocomplete="off" list="instructorList">
+    </div>
+
     <div>
       <label class="field-label">日期</label>
       <div class="date-row">
@@ -1080,10 +1153,6 @@ function addItem() {
       <div class="full period-only">
         <label class="field-label">科目</label>
         <input type="text" class="f-subject" placeholder="例：生活、健康">
-      </div>
-      <div class="full">
-        <label class="field-label">授課教師</label>
-        <input type="text" class="f-teacher" placeholder="輸入1個字搜尋…" autocomplete="off" list="instructorList">
       </div>
     </div>
 
@@ -1164,12 +1233,20 @@ function addItem() {
     weekdayInput.value = guess || '';
     weekdayDisplay.textContent = guess ? `（${guess}）` : '';
     updateSettleMonthFromItems();
+    autoFillFromSchedule(block);
   });
 
   periodInput.addEventListener('input', () => {
     const count = estimatePeriodCount(periodInput.value);
     periodCountInput.value = count;
+    autoFillFromSchedule(block);
   });
+
+  const teacherInputEl = block.querySelector('.f-teacher');
+  if (teacherInputEl) {
+    teacherInputEl.addEventListener('change', () => autoFillFromSchedule(block));
+    teacherInputEl.addEventListener('blur', () => autoFillFromSchedule(block));
+  }
 
   classInput.addEventListener('input', () => updateHomeroomTeacher(block));
 
@@ -2230,6 +2307,93 @@ function updateInstructorList() {
   });
 }
 
+function makeCardHtml(row) {
+  const rowId = row['id'] || '';
+  const status = row['狀態'] ? String(row['狀態']) : '';
+  const isConfirmed = status === '已確認' || status === '已完成';
+  const statusIcon = isConfirmed
+    ? `<span class="rc-status ok">✓</span>`
+    : `<span class="rc-status warn">!</span>`;
+  const type = String(row['代課類型'] || '');
+  const typeChar = type === '節代' ? '節' : type === '日代' ? '日' : type === '幼兒園' ? '幼' : type.slice(0,1);
+  const teacher = String(row['代課教師'] || '').replace(/老師$/, '');
+  const orig = String(row['授課教師'] || '').replace(/老師$/, '');
+  const dateRaw = String(row['日期'] || '');
+  const dm = dateRaw.match(/(?:\d+\/)?(\d{1,2})\/(\d{1,2})/);
+  const dateShort = dm ? dm[1] + '/' + dm[2] : dateRaw;
+  const weekday = row['星期'] || '';
+  const period = row['節次或日代'] || '';
+  const cancelBtn = (status === '已確認' || status === '已詢問')
+    ? `<button class="cancel-refind-btn" data-id="${rowId}" title="取消並重新找老師">↩</button>` : '';
+  const editBtn = (status === '已確認' || status === '已完成')
+    ? `<button class="edit-record-btn" data-id="${rowId}" title="修改這筆資料">✎</button>` : '';
+  const refillBtn = status === '無法代課'
+    ? `<button class="refill-form-btn" data-id="${rowId}" title="帶回表單">↩</button>` : '';
+  const actionButtons = status.indexOf('已刪除') === 0
+    ? `<button class="restore-record-btn cancel-refind-btn" data-id="${rowId}" title="復原">↩</button><button class="permanent-delete-btn btn-permanent-delete" data-id="${rowId}" title="永久刪除">✕</button>`
+    : `<button class="del-btn" data-id="${rowId}" title="移到已刪除">🗑</button>${editBtn}${cancelBtn}${refillBtn}`;
+  return `<div class="record-card-row">
+    <div class="rc-btns">${actionButtons}</div>
+    ${statusIcon}
+    <span class="rc-teacher">${teacher}</span>
+    <span class="rc-type" style="color:var(--muted);font-size:0.72rem;">${typeChar}代</span>
+    <span class="rc-teacher" style="min-width:45px;">${orig}</span>
+    <span class="rc-date">${dateShort}</span>
+    <span class="rc-weekday">${weekday}</span>
+    <span class="rc-period">${period}</span>
+  </div>`;
+}
+
+function getWeekInfo(dateStr) {
+    const m = String(dateStr || '').match(/(?:\d+\/)?(\d{1,2})\/(\d{1,2})/);
+    if (!m) return { weekNum: 0, monStr: '', friStr: '', monKey: '' };
+    const mo = parseInt(m[1], 10), d = parseInt(m[2], 10);
+    const year = new Date().getFullYear();
+    const date = new Date(year, mo - 1, d);
+    const dow = date.getDay();
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    const mon = new Date(date); mon.setDate(d + diffToMon);
+    const fri = new Date(mon); fri.setDate(mon.getDate() + 4);
+    const fmt = dt => (dt.getMonth()+1) + '/' + dt.getDate();
+    return { weekNum: Math.ceil(mon.getDate() / 7), monStr: fmt(mon), friStr: fmt(fri), monKey: mon.getMonth() + '/' + mon.getDate() };
+  }
+
+function renderWeekGroups(m, mRows, collapsedWeeks) {
+  let out = '';
+  const weekOrder = [], weekGroups = {};
+  mRows.forEach(row => {
+    const wi = getWeekInfo(row['日期']);
+    const key = wi.monKey;
+    if (!weekGroups[key]) { weekGroups[key] = { ...wi, rows: [] }; weekOrder.push(key); }
+    weekGroups[key].rows.push(row);
+  });
+  // 確保週次按日期升冪排列
+  weekOrder.sort((a, b) => {
+    const toD = k => { const p = k.split('/'); return parseInt(p[0])*100 + parseInt(p[1]); };
+    return toD(a) - toD(b);
+  });
+  const weekdayNames = ['日','一','二','三','四','五','六'];
+  weekOrder.forEach((key, idx) => {
+    const wg = weekGroups[key];
+    const monDate = new Date(new Date().getFullYear(), parseInt(wg.monStr)-1, parseInt(wg.monStr.split('/')[1]));
+    const friDate = new Date(new Date().getFullYear(), parseInt(wg.friStr)-1, parseInt(wg.friStr.split('/')[1]));
+    const monDow = weekdayNames[monDate.getDay()];
+    const friDow = weekdayNames[friDate.getDay()];
+    const wkKey = m + '_' + key;
+    const wkCollapsed = !!collapsedWeeks[wkKey];
+    const wkArrow = wkCollapsed ? '▶' : '▼';
+    out += `<div class="week-group-header" data-wkkey="${wkKey}" style="cursor:pointer;">
+      ${wkArrow} 第${['一','二','三','四','五'][idx] || (idx+1)}週
+      <span class="wk-range">${wg.monStr}（${monDow}）－${wg.friStr}（${friDow}）</span>
+      <span class="wk-count">${wg.rows.length} 筆</span>
+    </div>`;
+    if (!wkCollapsed) {
+      out += `<div class="week-group-block">${wg.rows.map(makeCardHtml).join('')}</div>`;
+    }
+  });
+  return out;
+}
+
 function renderList() {
   const container = document.getElementById('trackingList');
   const filterMonth = document.getElementById('filterMonth').value.trim();
@@ -2257,6 +2421,8 @@ function renderList() {
   // 讀取收合狀態
   let collapsedMonths = {};
   try { collapsedMonths = JSON.parse(localStorage.getItem('collapsedMonths') || '{}'); } catch(e) {}
+  let collapsedWeeks = {};
+  try { collapsedWeeks = JSON.parse(localStorage.getItem('collapsedWeeks') || '{}'); } catch(e) {}
 
   // 按月份分組（保持原順序）
   const monthOrder = [];
@@ -2268,7 +2434,10 @@ function renderList() {
   });
   // 每個月份內依日期排序
   Object.keys(monthGroups).forEach(m => {
-    monthGroups[m].sort((a, b) => String(a['日期'] || '').localeCompare(String(b['日期'] || '')));
+    monthGroups[m].sort((a, b) => {
+      const toNum = s => { const p = String(s||'').split('/'); return p.map(n=>parseInt(n,10)).reduce((acc,n)=>acc*100+n,0); };
+      return toNum(a['日期']) - toNum(b['日期']);
+    });
   });
 
   const HIDDEN_COLS = new Set(['結算月份', '單位', '建立時間', '更新時間']);
@@ -2276,96 +2445,60 @@ function renderList() {
   const ths = ['操作'].concat(VISIBLE_COLS).map(c => `<th>${c}</th>`).join('');
   const colCount = VISIBLE_COLS.length + 1;
 
-  function getWeekInfo(dateStr) {
-    // dateStr 格式: 2024/11/05 或 11/05
-    const m = String(dateStr || '').match(/(?:\d+\/)?(\d{1,2})\/(\d{1,2})/);
-    if (!m) return { weekNum: 0, monStr: '', friStr: '' };
-    const mo = parseInt(m[1], 10), d = parseInt(m[2], 10);
-    const now = new Date();
-    const year = now.getFullYear();
-    const date = new Date(year, mo - 1, d);
-    const dow = date.getDay(); // 0=Sun,1=Mon,...,6=Sat
-    const diffToMon = dow === 0 ? -6 : 1 - dow;
-    const mon = new Date(date); mon.setDate(d + diffToMon);
-    const fri = new Date(mon); fri.setDate(mon.getDate() + 4);
-    const fmt = dt => (dt.getMonth()+1) + '/' + dt.getDate();
-    const weekNum = Math.ceil(mon.getDate() / 7);
-    return { weekNum, monStr: fmt(mon), friStr: fmt(fri), monKey: mon.getMonth() + '/' + mon.getDate() };
-  }
-
-  function makeCardHtml(row) {
-    const rowId = row['id'] || '';
-    const status = row['狀態'] ? String(row['狀態']) : '';
-    const isConfirmed = status === '已確認' || status === '已完成';
-    const statusIcon = isConfirmed
-      ? `<span class="rc-status ok">✓</span>`
-      : `<span class="rc-status warn">!</span>`;
-    const type = String(row['代課類型'] || '');
-    const typeChar = type === '節代' ? '節' : type === '日代' ? '日' : type === '幼兒園' ? '幼' : type.slice(0,1);
-    const teacher = String(row['代課教師'] || '').replace(/老師$/, '');
-    const orig = String(row['授課教師'] || '').replace(/老師$/, '');
-    const dateRaw = String(row['日期'] || '');
-    const dm = dateRaw.match(/(?:\d+\/)?(\d{1,2})\/(\d{1,2})/);
-    const dateShort = dm ? dm[1] + '/' + dm[2] : dateRaw;
-    const weekday = row['星期'] || '';
-    const period = row['節次或日代'] || '';
-    const cancelBtn = (status === '已確認' || status === '已詢問')
-      ? `<button class="cancel-refind-btn" data-id="${rowId}" title="取消並重新找老師">↩</button>` : '';
-    const editBtn = (status === '已確認' || status === '已完成')
-      ? `<button class="edit-record-btn" data-id="${rowId}" title="修改這筆資料">✎</button>` : '';
-    const refillBtn = status === '無法代課'
-      ? `<button class="refill-form-btn" data-id="${rowId}" title="帶回表單">↩</button>` : '';
-    const actionButtons = status.indexOf('已刪除') === 0
-      ? `<button class="restore-record-btn cancel-refind-btn" data-id="${rowId}" title="復原">↩</button><button class="permanent-delete-btn btn-permanent-delete" data-id="${rowId}" title="永久刪除">✕</button>`
-      : `<button class="del-btn" data-id="${rowId}" title="移到已刪除">🗑</button>${editBtn}${cancelBtn}${refillBtn}`;
-    return `<div class="record-card-row">
-      <div class="rc-btns">${actionButtons}</div>
-      ${statusIcon}
-      <span class="rc-type">${typeChar}</span>
-      <span class="rc-teacher">${teacher}</span>
-      <span class="rc-type" style="color:var(--muted);font-size:0.72rem;">代</span>
-      <span class="rc-teacher" style="min-width:45px;">${orig}</span>
-      <span class="rc-date">${dateShort}</span>
-      <span class="rc-weekday">${weekday}</span>
-      <span class="rc-period">${period}</span>
-    </div>`;
-  }
-
   let html = '';
-  monthOrder.forEach(m => {
+  // 判斷當前月份（民國年月）
+  const _now = new Date();
+  const _curRoc = (_now.getFullYear() - 1911) + '年' + (_now.getMonth() + 1) + '月';
+  const _curKey = (_now.getFullYear() - 1911) * 100 + (_now.getMonth() + 1);
+  function _monthKey(m) {
+    const mm = String(m || '').match(/(\d+)年(\d+)月/);
+    return mm ? parseInt(mm[1]) * 100 + parseInt(mm[2]) : 0;
+  }
+  const settledMonths = monthOrder.filter(m => _monthKey(m) < _curKey);
+  const activeMonths  = monthOrder.filter(m => _monthKey(m) >= _curKey);
+
+  // 已結算區塊
+  if (settledMonths.length > 0) {
+    const settledCollapsed = localStorage.getItem('settledGroupCollapsed') !== 'false';
+    const settledTotal = settledMonths.reduce((s, m) => s + monthGroups[m].length, 0);
+    const sArrow = settledCollapsed ? '▶' : '▼';
+    html += `<div class="month-group-header-card settled-group-header" style="background:var(--muted);color:#fff;opacity:0.75;" data-settled="1">${sArrow} 已結算（${settledMonths.length} 個月・${settledTotal} 筆）</div>`;
+    if (!settledCollapsed) {
+      settledMonths.forEach(m => {
+        const mRows = monthGroups[m];
+        const isCollapsed = !!collapsedMonths[m];
+        const arrow = isCollapsed ? '▶' : '▼';
+        html += `<div class="month-group-header-card" data-month="${m}" style="margin-left:12px;">${arrow} ${m}（${mRows.length} 筆）</div>`;
+        if (!isCollapsed) {
+          html += renderWeekGroups(m, mRows, collapsedWeeks);
+        }
+      });
+    }
+  }
+
+  activeMonths.forEach(m => {
     const mRows = monthGroups[m];
     const isCollapsed = !!collapsedMonths[m];
     const arrow = isCollapsed ? '▶' : '▼';
     html += `<div class="month-group-header-card" data-month="${m}">${arrow} ${m}（${mRows.length} 筆）</div>`;
-    if (!isCollapsed) {
-      // 週分組
-      const weekOrder = [], weekGroups = {};
-      mRows.forEach(row => {
-        const wi = getWeekInfo(row['日期']);
-        const key = wi.monKey;
-        if (!weekGroups[key]) { weekGroups[key] = { ...wi, rows: [] }; weekOrder.push(key); }
-        weekGroups[key].rows.push(row);
-      });
-      weekOrder.forEach((key, idx) => {
-        const wg = weekGroups[key];
-        const weekdayNames = ['日','一','二','三','四','五','六'];
-        const monDate = new Date(new Date().getFullYear(), parseInt(wg.monStr)-1, parseInt(wg.monStr.split('/')[1]));
-        const friDate = new Date(new Date().getFullYear(), parseInt(wg.friStr)-1, parseInt(wg.friStr.split('/')[1]));
-        const monDow = weekdayNames[monDate.getDay()];
-        const friDow = weekdayNames[friDate.getDay()];
-        html += `<div class="week-group-header">
-          第${['一','二','三','四','五'][idx] || (idx+1)}週
-          <span class="wk-range">${wg.monStr}（${monDow}）－${wg.friStr}（${friDow}）</span>
-          <span class="wk-count">${wg.rows.length} 筆</span>
-        </div>
-        <div class="week-group-block">${wg.rows.map(makeCardHtml).join('')}</div>`;
-      });
-    }
+    if (!isCollapsed) html += renderWeekGroups(m, mRows, collapsedWeeks);
   });
 
   container.innerHTML = html;
 
-  container.querySelectorAll('.month-group-header-card').forEach(hdr => {
+  const settledHdr = container.querySelector('.settled-group-header');
+  if (settledHdr) {
+    function toggleSettled(e) {
+      e.preventDefault();
+      const cur = localStorage.getItem('settledGroupCollapsed') !== 'false';
+      localStorage.setItem('settledGroupCollapsed', cur ? 'false' : 'true');
+      renderList();
+    }
+    settledHdr.addEventListener('click', toggleSettled);
+    settledHdr.addEventListener('touchend', toggleSettled);
+  }
+
+  container.querySelectorAll('.month-group-header-card:not(.settled-group-header)').forEach(hdr => {
     function toggleMonth(e) {
       e.preventDefault();
       const m = this.dataset.month;
@@ -2375,6 +2508,18 @@ function renderList() {
     }
     hdr.addEventListener('click', toggleMonth);
     hdr.addEventListener('touchend', toggleMonth);
+  });
+
+  container.querySelectorAll('.week-group-header').forEach(hdr => {
+    function toggleWeek(e) {
+      e.preventDefault();
+      const wk = this.dataset.wkkey;
+      collapsedWeeks[wk] = !collapsedWeeks[wk];
+      try { localStorage.setItem('collapsedWeeks', JSON.stringify(collapsedWeeks)); } catch(e) {}
+      renderList();
+    }
+    hdr.addEventListener('click', toggleWeek);
+    hdr.addEventListener('touchend', toggleWeek);
   });
 
   container.querySelectorAll('.del-btn').forEach(btn => {
@@ -2687,14 +2832,22 @@ async function generateReport(type) {
   const months = rawParts.map(s => /\d+年/.test(s) ? s : yearPrefix + s);
   const month = months[0]; // 用第一個月份當標題基準
 
-  const HOURLY_TEACHERS = ['王美珍', '王怡雯', '陳彥妤'];
+  const HOURLY_TEACHERS = ['王美珍', '王怡雯', '陳彥妤', '劉玳瑄'];
+  const isExcludedHourlyTeacher = function(name, rawDate) {
+    if (!HOURLY_TEACHERS.includes(name)) return false;
+    if (name !== '王怡雯') return true;
+    const match = String(rawDate || '').match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:\D|$)/);
+    if (!match) return true;
+    const day = Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
+    return day < 20261123;
+  };
   const filtered = rows.filter(function(r) {
     const status = String(r['狀態'] || '').trim();
     const origName = stripTeacher(String(r['授課教師'] || ''));
     return months.includes(r['結算月份']) &&
       r['代課類型'] === type &&
       !isKinderRow(r) &&
-      !HOURLY_TEACHERS.includes(origName) &&
+      !isExcludedHourlyTeacher(origName, r['日期']) &&
       (status === '已確認' || status === '已完成');
   });
   // 幼兒園（節代和日代都分開）
@@ -2712,16 +2865,16 @@ async function generateReport(type) {
     showToast('找不到 ' + monthRaw + ' 的' + type + '資料', true); return;
   }
 
-  // 依代課教師分組
+  // 依代課教師分組（去除「老師」後合併）
   const groups = {};
   filtered.forEach(r => {
-    const n = r['代課教師'] || '（未填）';
+    const n = stripTeacher(r['代課教師'] || '') || '（未填）';
     if (!groups[n]) groups[n] = [];
     groups[n].push(r);
   });
   const kinderGroups = {};
   kinderFiltered.forEach(r => {
-    const n = r['代課教師'] || '（未填）';
+    const n = stripTeacher(r['代課教師'] || '') || '（未填）';
     if (!kinderGroups[n]) kinderGroups[n] = [];
     kinderGroups[n].push(r);
   });
