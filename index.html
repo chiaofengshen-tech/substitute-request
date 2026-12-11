@@ -1339,6 +1339,32 @@ function guessWeekday(str) {
   return null;
 }
 
+/* ── 多日期展開：12/14,12/21 → 兩筆 ── */
+function expandMultiDateRows(rows) {
+  const result = [];
+  rows.forEach(function(row) {
+    const dateStr = String(row['日期'] || '');
+    if (/[,，、]/.test(dateStr) && !/[~～]/.test(dateStr)) {
+      const parts = dateStr.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+      if (parts.length > 1) {
+        const now = nowStr();
+        parts.forEach(function(part) {
+          const m = part.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+          const resolved = m ? resolveDate(+m[1], +m[2]) : null;
+          const weekday = resolved ? WEEKDAY_CHARS[resolved.getDay()] : row['星期'];
+          const fullDate = resolved
+            ? resolved.getFullYear() + '/' + (resolved.getMonth()+1) + '/' + resolved.getDate()
+            : part;
+          result.push(Object.assign({}, row, { id: generateId(), 日期: fullDate, 星期: weekday, 建立時間: now, 更新時間: now }));
+        });
+        return;
+      }
+    }
+    result.push(row);
+  });
+  return result;
+}
+
 /* ── period helpers ── */
 function expandCompactPeriodToken(token) {
   if (/^\d{2,}$/.test(token)) return token.split('').join('、');
@@ -1879,7 +1905,7 @@ async function copyMsg() {
   });
 
   try {
-    await postToSheets(rows);
+    await postToSheets(expandMultiDateRows(rows));
     updateStatusDot('ok');
     await fetchAndRender();
     showToast(copyOk ? '已複製並同步為已詢問 ✓' : '已同步為已詢問，但複製失敗', !copyOk);
@@ -1922,7 +1948,7 @@ async function directAdd() {
   const btn = document.getElementById('directAddBtn');
   btn.disabled = true; btn.textContent = '儲存中…';
   try {
-    await postToSheets(rows);
+    await postToSheets(expandMultiDateRows(rows));
     updateStatusDot('ok');
     showToast('已新增到 Sheets ✓');
     fetchAndRender();
