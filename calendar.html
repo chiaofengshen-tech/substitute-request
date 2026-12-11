@@ -159,7 +159,12 @@ function parseRowDate(raw) {
   }
   // "9/4"
   m = s.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
-  if (m) { const now = new Date(); return new Date(now.getFullYear(), parseInt(m[1]) - 1, parseInt(m[2])); }
+  if (m) {
+    const now = new Date();
+    let d = new Date(now.getFullYear(), parseInt(m[1]) - 1, parseInt(m[2]));
+    if ((now - d) / 86400000 > 30) d = new Date(now.getFullYear() + 1, parseInt(m[1]) - 1, parseInt(m[2]));
+    return d;
+  }
   // "115年9月4日"
   m = s.match(/(\d{2,3})年(\d{1,2})月(\d{1,2})日/);
   if (m) {
