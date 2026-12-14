@@ -2789,6 +2789,14 @@ renderPending();
 if (gasUrl) { fetchAndRender(); loadTeachers(); }
 
 /* ── 報表產生 ── */
+// 代國小的薪俸與教師名單不同的老師：名單存的是代幼兒園的薪俸，代國小要用這裡的數字
+var SCHOOL_SALARY_OVERRIDE = { '張麗敏': 170 };
+function schoolSalary(name, info) {
+  var plain = name ? String(name).replace(/老師$/, '') : name;
+  if (SCHOOL_SALARY_OVERRIDE[plain]) return SCHOOL_SALARY_OVERRIDE[plain];
+  return info['薪俸'] ? Number(info['薪俸']) : null;
+}
+
 function getTeacherInfo(name) {
   var plain = name ? name.replace('老師', '') : name;
   var found = teacherData.find(function(t) {
@@ -2971,7 +2979,7 @@ async function generateReport(type) {
         setCell(row, 6, Number(r['代課日數']) || null);
         setCell(row, 7, Number(r['導師日數']) || null);
         if (idx === 0) setCell(row, 8, totalDay);
-        if (idx === 0) setCell(row, 9, info['薪俸'] ? Number(info['薪俸']) : null);
+        if (idx === 0) setCell(row, 9, schoolSalary(name, info));
         if (idx === 0) setCell(row, 10, info['學歷'] || null, fMed, aCW);
         if (idx === 0) setCell(row, 11, info['教師證'] || null, fMed, aCW);
         setCell(row, 12, idx === 0 ? (r['備註'] || null) : null);
