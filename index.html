@@ -1290,7 +1290,7 @@ function resolveDate(month, day) {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const today = new Date();
   let date = new Date(today.getFullYear(), month - 1, day);
-  if ((today - date) / 86400000 > 30) date = new Date(today.getFullYear() + 1, month - 1, day);
+  if (date < today) date = new Date(today.getFullYear() + 1, month - 1, day);
   return date;
 }
 
