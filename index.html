@@ -741,6 +741,16 @@
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;">
       <span style="font-size:0.9rem;font-weight:600;color:var(--text);">結算月份</span>
       <span id="settleMonthDisplay" style="font-size:0.95rem;color:var(--blue-dark);font-weight:700;">（由第一筆日期自動產生）</span>
+      <select id="settleMonthOverride" style="font-size:0.85rem;padding:4px 8px;border:1px solid var(--border);border-radius:6px;color:var(--text);background:var(--card);">
+        <option value="">（依日期自動）</option>
+        <option value="115年12月">115年12月</option>
+        <option value="116年1月">116年1月</option>
+        <option value="116年2月">116年2月</option>
+        <option value="116年3月">116年3月</option>
+        <option value="116年4月">116年4月</option>
+        <option value="116年5月">116年5月</option>
+        <option value="116年6月">116年6月</option>
+      </select>
       <input id="settleMonth" type="hidden">
     </div>
     <div id="crossMonthWarning" style="display:none;margin-top:8px;padding:8px 12px;background:#fdeaea;border:1px solid #e05c5c;border-radius:8px;font-size:0.82rem;color:#a14444;">
@@ -1461,10 +1471,12 @@ function updateSettleMonthFromItems() {
   const hidden = document.getElementById('settleMonth');
   const display = document.getElementById('settleMonthDisplay');
   const warning = document.getElementById('crossMonthWarning');
+  const override = (document.getElementById('settleMonthOverride').value || '').trim();
 
-  hidden.value = firstMonth;
+  const finalMonth = override || firstMonth;
+  hidden.value = finalMonth;
   display.textContent = firstMonth || '（由第一筆日期自動產生）';
-  warning.style.display = hasMismatch ? '' : 'none';
+  warning.style.display = (!override && hasMismatch) ? '' : 'none';
 
   // 有跨月時停用送出按鈕
   const disabled = hasMismatch;
