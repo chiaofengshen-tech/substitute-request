@@ -1300,7 +1300,7 @@ function resolveDate(month, day) {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const today = new Date();
   let date = new Date(today.getFullYear(), month - 1, day);
-  if (date < today) date = new Date(today.getFullYear() + 1, month - 1, day);
+  if ((today - date) / 86400000 > 30) date = new Date(today.getFullYear() + 1, month - 1, day);
   return date;
 }
 
@@ -1370,10 +1370,15 @@ function expandMultiDateRows(rows) {
         return;
       }
     }
-    result.push(row);
+    // 短日期補上年份，避免 Sheets 一律當成今年
+    const single = dateStr.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+    const d = single ? resolveDate(+single[1], +single[2]) : null;
+    result.push(d ? Object.assign({}, row, { 日期: d.getFullYear() + '/' + (d.getMonth()+1) + '/' + d.getDate() }) : row);
   });
   return result;
 }
+
+document.getElementById('settleMonthOverride').addEventListener('change', updateSettleMonthFromItems);
 
 /* ── period helpers ── */
 function expandCompactPeriodToken(token) {
