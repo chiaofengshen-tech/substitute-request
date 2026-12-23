@@ -1484,7 +1484,7 @@ function updateSettleMonthFromItems() {
   warning.style.display = (!override && hasMismatch) ? '' : 'none';
 
   // 有跨月時停用送出按鈕
-  const disabled = hasMismatch;
+  const disabled = !override && hasMismatch;
   document.getElementById('copyMsgBtn').disabled = disabled;
   document.getElementById('directAddBtn').disabled = disabled;
   document.getElementById('saveEditBtn').disabled = disabled;
